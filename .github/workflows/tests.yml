@@ -1,0 +1,52 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-26.04 # espeak-ng 1.52; see backend/requirements.txt
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends espeak-ng
+      # The API and lesson-text packages only. torch and the speech models are
+      # several GB, so the real-model test skips itself here; run it by hand.
+      - run: pip install fastapi pydantic websockets numpy fugashi unidic-lite pytest httpx
+      - run: python -m pytest -rs tests
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Hosted runners have no microphone, so the two tests that record are
+      # left out; run them in Xcode. The live socket test skips itself because
+      # SHADOWTALK_FIXTURE_URL is not set.
+      - run: >
+          xcodebuild test
+          -project ios/ShadowTalk.xcodeproj
+          -scheme ShadowTalk
+          -destination 'platform=iOS Simulator,name=iPhone 17'
+          -skip-testing:ShadowTalkUITests/ScoreFlowTests/testRecordingWithoutBackendShowsLabeledSample
+          -skip-testing:ShadowTalkUITests/ScoreFlowTests/testRecordingWithFixtureBackendShowsLiveScore
+          CODE_SIGNING_ALLOWED=NO
