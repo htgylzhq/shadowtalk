@@ -27,12 +27,15 @@ Comparison runs in the API process with numpy only:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from typing import Protocol
 
 import numpy as np
 
 SAMPLE_RATE_HZ = 16_000
 CREPE_HOP_S = 0.01  # 10 ms hop, torchcrepe's usual setting
+# One second of a quiet 200 Hz square wave: enough to run every model layer.
+WARM_UP_PCM = (b"\xe8\x03" * 40 + b"\x18\xfc" * 40) * 200
 
 
 class PitchUnavailableError(RuntimeError):
@@ -57,6 +60,19 @@ class PitchExtractor(Protocol):
     def extract(self, pcm16k: bytes) -> PitchContour: ...
 
 
+def _conv2d_width_one(conv, x):
+    """``conv(x)`` for an input and kernel that are both one column wide.
+
+    CREPE runs its 1-D convolutions as 2-D ones, which PyTorch computes
+    several times slower on a CPU. The result is the same.
+    """
+    import torch  # noqa: PLC0415
+
+    return torch.nn.functional.conv1d(
+        x.squeeze(3), conv.weight.squeeze(3), conv.bias, conv.stride[0]
+    ).unsqueeze(3)
+
+
 class CrepePitchExtractor:
     """F0 extraction with torchcrepe (Viterbi decoding, periodicity gate)."""
 
@@ -79,6 +95,7 @@ class CrepePitchExtractor:
         # Relative to the clip's own loudest frame: an absolute dB floor
         # depends on mic gain and dropped a whole voiced clip in testing.
         self.silence_below_peak_db = silence_below_peak_db
+        self._loaded = False
 
     @staticmethod
     def available() -> bool:
@@ -88,6 +105,22 @@ class CrepePitchExtractor:
         except Exception:
             return False
         return True
+
+    def _load(self) -> None:
+        if self._loaded:
+            return
+        import torch  # noqa: PLC0415
+        import torchcrepe  # noqa: PLC0415
+
+        torchcrepe.load.model(self.device, self.model)
+        for module in torchcrepe.infer.model.modules():
+            if isinstance(module, torch.nn.Conv2d):
+                module.forward = partial(_conv2d_width_one, module)
+        self._loaded = True
+
+    def warm_up(self) -> None:
+        """Load the model and run it once, so the first learner does not wait."""
+        self.extract(WARM_UP_PCM)
 
     def extract(self, pcm16k: bytes) -> PitchContour:
         samples = np.frombuffer(pcm16k, dtype="<i2").astype(np.float32) / 32768.0
@@ -102,6 +135,7 @@ class CrepePitchExtractor:
                 f"torchcrepe on a GPU worker. Underlying error: {exc}"
             ) from exc
 
+        self._load()
         hop = int(round(CREPE_HOP_S * SAMPLE_RATE_HZ))
         audio = torch.from_numpy(samples)[None]
         with torch.inference_mode():

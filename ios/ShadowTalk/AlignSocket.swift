@@ -45,10 +45,12 @@ struct AlignSocket {
                         guard case .string(let text) = try await task.receive() else { continue }
                         let data = Data(text.utf8)
                         do {
-                            switch try decoder.decode(Message.self, from: data).type {
+                            let message = try decoder.decode(Message.self, from: data)
+                            switch message.type {
                             case "ready": await onReady()
                             case "endpoint": await onEndpoint()
                             case "score": return try decoder.decode(ScorePayload.self, from: data)
+                            case "error" where message.error == "scoring_timeout": throw URLError(.timedOut)
                             case "error": throw ProtocolError.rejected
                             default: break
                             }
@@ -80,5 +82,6 @@ struct AlignSocket {
 
     private struct Message: Decodable {
         let type: String
+        let error: String?
     }
 }

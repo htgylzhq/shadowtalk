@@ -8,6 +8,7 @@ no model download. The real WhisperXAligner is only exercised for its
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -64,6 +65,36 @@ def test_whisperx_aligner_unavailable_without_stack(monkeypatch):
     assert not WhisperXAligner.available()
     with pytest.raises(AlignmentUnavailableError):
         WhisperXAligner().align(pcm_frame(), Language.JAPANESE)
+
+
+def test_whisperx_aligns_each_language_with_its_own_model(monkeypatch):
+    loaded, used = [], []
+
+    def load_align_model(language_code, device):
+        loaded.append(language_code)
+        return f"model-{language_code}", {"dictionary": {}, "language": language_code}
+
+    def align(segments, model, metadata, audio, device):
+        used.append((model, metadata["language"]))
+        return {"segments": []}
+
+    aligner = WhisperXAligner()
+    aligner._asr_model = SimpleNamespace(transcribe=lambda *_, **__: ([], None))
+    aligner._whisperx = SimpleNamespace(load_align_model=load_align_model, align=align)
+    monkeypatch.setattr(
+        aligner,
+        "_ctc_posteriors",
+        lambda pcm, model, metadata: used.append((model, metadata["language"])),
+    )
+
+    aligner.warm_up()
+    used.clear()
+    for language in (Language.JAPANESE, Language.MANDARIN, Language.JAPANESE):
+        aligner.align(pcm_frame(), language)
+
+    expected = [("model-ja", "ja"), ("model-zh", "zh"), ("model-ja", "ja")]
+    assert used == [pair for pair in expected for _ in range(2)]
+    assert loaded == ["en", "ja", "zh"]
 
 
 def test_japanese_routes_to_mora_units():

@@ -29,6 +29,7 @@ from app.services.alignment import (
 )
 from app.services.gop import CTCPosteriors, ctc_viterbi_log_likelihood, gop_score
 from app.services.pitch import (
+    _conv2d_width_one,
     CrepePitchExtractor,
     PitchContour,
     PitchUnavailableError,
@@ -460,6 +461,13 @@ def test_requested_pitch_extractor_that_cannot_import_stops_startup(monkeypatch)
     monkeypatch.setitem(sys.modules, "torchcrepe", None)  # import raises
     with pytest.raises(RuntimeError, match="torchcrepe failed to import: .*sys.modules"):
         main.default_pitch_extractor()
+
+
+def test_one_dimensional_convolution_matches_the_original():
+    torch = pytest.importorskip("torch")
+    conv = torch.nn.Conv2d(2, 3, (64, 1), stride=(4, 1))
+    x = torch.randn(5, 2, 200, 1)
+    torch.testing.assert_close(_conv2d_width_one(conv, x), conv(x))
 
 
 def test_registering_new_reference_audio_drops_cached_pitch():
