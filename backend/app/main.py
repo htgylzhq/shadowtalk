@@ -16,6 +16,8 @@ Server -> client:
       utterance ended (silence after speech), even without an "end"
     - {"type": "score", ...} with per-unit GOP scores once alignment of
       the utterance completes. Scoring starts after endpointing.
+    - {"type": "error", "error": "scoring_timeout"} instead of a score
+      when the models take longer than SCORING_TIMEOUT_S
 
 Day 2: VAD endpointing runs over the live stream and each finished
 utterance is saved as a WAV under backend/data/sessions/<session>.wav
@@ -32,9 +34,20 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import AsyncIterator, Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
-from anyio import CapacityLimiter, to_thread
+from anyio import (
+    CapacityLimiter,
+    create_memory_object_stream,
+    create_task_group,
+    move_on_after,
+    to_thread,
+)
+from anyio.abc import ObjectReceiveStream, ObjectSendStream, TaskGroup
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from app.services.alignment import (
@@ -61,12 +74,28 @@ from app.services.vad import (
     save_utterance_wav,
 )
 
-app = FastAPI(title="ShadowTalk API", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Load the configured models before accepting the first learner."""
+    for model in (ALIGNER, PITCH_EXTRACTOR):
+        warm_up = getattr(model, "warm_up", None)
+        if warm_up is not None:
+            await to_thread.run_sync(warm_up)
+    yield
+
+
+app = FastAPI(title="ShadowTalk API", version="0.1.0", lifespan=lifespan)
 logger = logging.getLogger(__name__)
 # Silero setup touches the shared torch.hub cache. Scoring shares its own
 # slot for model initialization, inference, and reference-cache writes.
 VAD_SETUP_LIMIT = CapacityLimiter(1)
 SCORING_LIMIT = CapacityLimiter(1)
+# A stuck model gives up its slot after this long. The iPhone app stops
+# waiting after 30 s, so it still hears about the failure.
+SCORING_TIMEOUT_S = 25.0
+# Messages read ahead while an utterance is scored: 30 s of 20 ms frames.
+READ_AHEAD_MESSAGES = 1500
 
 SAMPLE_RATE_HZ = 16_000
 # 20 ms of 16 kHz mono PCM16 = 320 samples = 640 bytes.
@@ -209,13 +238,30 @@ class UtteranceSession:
 @app.websocket("/ws/align")
 async def align_socket(websocket: WebSocket) -> None:
     await websocket.accept()
+    send, receive = create_memory_object_stream[dict](READ_AHEAD_MESSAGES)
+    async with create_task_group() as tasks:
+        tasks.start_soon(_read_messages, websocket, send, tasks)
+        await _serve_messages(websocket, receive, tasks)
+
+
+async def _read_messages(
+    websocket: WebSocket, send: ObjectSendStream[dict], tasks: TaskGroup
+) -> None:
+    """Keep reading during scoring, so a disconnect drops work still in line."""
+    while True:
+        message = await websocket.receive()
+        if message["type"] == "websocket.disconnect":
+            tasks.cancel_scope.cancel()
+            return
+        await send.send(message)
+
+
+async def _serve_messages(
+    websocket: WebSocket, receive: ObjectReceiveStream[dict], tasks: TaskGroup
+) -> None:
     session: UtteranceSession | None = None
     try:
-        while True:
-            message = await websocket.receive()
-            if message["type"] == "websocket.disconnect":
-                break
-
+        async for message in receive:
             if "bytes" in message and message["bytes"] is not None:
                 if session is None:
                     session = await to_thread.run_sync(UtteranceSession, limiter=VAD_SETUP_LIMIT)
@@ -257,6 +303,8 @@ async def align_socket(websocket: WebSocket) -> None:
                 session.language_hint = language
                 session.reference_id = reference_id
                 await websocket.send_json({"type": "ready", "session_id": session.session_id})
+                if _reference_needs_preparing(reference_id, language):
+                    tasks.start_soon(_prepare_reference, reference_id, language)
 
             elif event.get("type") == "end":
                 if session is None:
@@ -287,8 +335,54 @@ async def _finish_session(websocket: WebSocket, session: UtteranceSession) -> No
             "utterance_wav": wav_name,
         }
     )
-    score = await to_thread.run_sync(_score_session, session, wav_name, limiter=SCORING_LIMIT)
+    try:
+        score = await _run_in_scoring_slot(_score_session, session, wav_name)
+    except TimeoutError:
+        logger.error("Scoring timed out for %s", session.session_id)
+        score = {"type": "error", "error": "scoring_timeout"}
     await websocket.send_json(score)
+
+
+async def _run_in_scoring_slot(func: Callable[..., Any], *args: object) -> Any:
+    """Run model work in the single scoring slot.
+
+    A disconnect cancels work that is still waiting. Work that has started
+    cannot be stopped, so it keeps the slot until it ends or times out.
+    """
+    async with SCORING_LIMIT:
+        with move_on_after(SCORING_TIMEOUT_S, shield=True):
+            return await to_thread.run_sync(
+                func, *args, abandon_on_cancel=True, limiter=CapacityLimiter(1)
+            )
+    raise TimeoutError
+
+
+def _reference_needs_preparing(reference_id: str | None, language: str | None) -> bool:
+    return (
+        ALIGNER is not None
+        and reference_id is not None
+        and language is not None
+        and REFERENCE_STORE.get(reference_id) is None
+        and (REFERENCES_DIR / f"{reference_id}.wav").exists()
+    )
+
+
+async def _prepare_reference(reference_id: str, language: str) -> None:
+    """Align the reference while the learner speaks instead of afterwards."""
+
+    def prepare() -> None:
+        wav_path = REFERENCES_DIR / f"{reference_id}.wav"
+        REFERENCE_STORE.align_from_wav(
+            reference_id, wav_path, detect_language(b"", hint=language), ALIGNER
+        )
+        if PITCH_EXTRACTOR is not None:
+            REFERENCE_STORE.pitch_contour(reference_id, PITCH_EXTRACTOR, wav_path)
+
+    try:
+        await _run_in_scoring_slot(prepare)
+    except Exception:
+        # Scoring tries again and reports the failure to the learner.
+        logger.warning("Could not prepare reference %s", reference_id, exc_info=True)
 
 
 def _score_session(
@@ -307,6 +401,14 @@ def _score_session(
     has_signal = any(pcm)
     language = detect_language(pcm, hint=session.language_hint)
     profile = profile_for(language)
+
+    # On a CPU the two models use different cores well, so run them together.
+    # On a GPU they share one queue, and it gains nothing.
+    pitch_job: Future | None = None
+    if has_signal and getattr(PITCH_EXTRACTOR, "device", None) == "cpu":
+        pool = ThreadPoolExecutor(max_workers=1)
+        pitch_job = pool.submit(_pitch_contours, session, pcm)
+        pool.shutdown(wait=False)
 
     aligner = ALIGNER
     alignment_status = "ok" if aligner is not None else "unavailable"
@@ -344,7 +446,9 @@ def _score_session(
                         logger.exception("Reference alignment failed for %s", session.session_id)
                         reference_status = "error"
     if has_signal:
-        pitch_status, learner_pitch, reference_pitch = _pitch_contours(session, pcm)
+        pitch_status, learner_pitch, reference_pitch = (
+            pitch_job.result() if pitch_job is not None else _pitch_contours(session, pcm)
+        )
     else:
         pitch_status = "unvoiced" if pcm and PITCH_EXTRACTOR is not None else "unavailable"
         learner_pitch = reference_pitch = None

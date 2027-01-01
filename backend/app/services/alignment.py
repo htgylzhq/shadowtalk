@@ -24,7 +24,12 @@ from typing import Protocol
 import numpy as np
 
 from app.services.gop import CTCPosteriors, ctc_forced_align, ctc_forced_align_words, gop_score
-from app.services.pitch import PitchComparison, PitchContour, compare_contours
+from app.services.pitch import (
+    WARM_UP_PCM,
+    PitchComparison,
+    PitchContour,
+    compare_contours,
+)
 
 
 class Language(str, Enum):
@@ -207,8 +212,8 @@ class WhisperXAligner:
         self.device = device or "cpu"
         self.compute_type = compute_type
         self._asr_model: object | None = None
-        self._align_model: object | None = None
-        self._align_metadata: object | None = None
+        # One alignment model and its metadata per language.
+        self._align_models: dict[Language, tuple] = {}
 
     @staticmethod
     def available() -> bool:
@@ -237,6 +242,10 @@ class WhisperXAligner:
         )
         self._whisperx = whisperx  # type: ignore[attr-defined]
 
+    def warm_up(self) -> None:
+        """Load the model and run it once, so the first learner does not wait."""
+        self.align(WARM_UP_PCM, Language.ENGLISH)
+
     def align(self, pcm16k: bytes, language: Language) -> AlignmentResult:
         if not pcm16k:
             return AlignmentResult(language=language, transcript="", units=[])
@@ -259,22 +268,23 @@ class WhisperXAligner:
             segments = list(segments)
             transcript = " ".join(s.text.strip() for s in segments).strip()
 
-            if self._align_model is None:
-                self._align_model, self._align_metadata = whisperx.load_align_model(
+            if language not in self._align_models:
+                self._align_models[language] = whisperx.load_align_model(
                     language_code=language.value, device=self.device
                 )
+            align_model, metadata = self._align_models[language]
             aligned = whisperx.align(
                 [
                     {"text": s.text, "start": s.start, "end": s.end}
                     for s in segments
                 ],
-                self._align_model,
-                self._align_metadata,
+                align_model,
+                metadata,
                 str(wav_path),
                 self.device,
             )
-            posteriors = self._ctc_posteriors(pcm16k)
-            dictionary = self._align_metadata["dictionary"]  # type: ignore[index]
+            posteriors = self._ctc_posteriors(pcm16k, align_model, metadata)
+            dictionary = metadata["dictionary"]
             units: list[AlignedUnit] = []
             for segment in aligned.get("segments", []):
                 for word in segment.get("words", []):
@@ -299,7 +309,7 @@ class WhisperXAligner:
         finally:
             wav_path.unlink(missing_ok=True)
 
-    def _ctc_posteriors(self, pcm16k: bytes) -> CTCPosteriors:
+    def _ctc_posteriors(self, pcm16k: bytes, align_model, metadata: dict) -> CTCPosteriors:
         """Run the alignment head once more to keep its frame posteriors.
 
         ``whisperx.align`` computes these internally but does not return
@@ -311,14 +321,13 @@ class WhisperXAligner:
 
         samples = np.frombuffer(pcm16k, dtype="<i2").astype(np.float32) / 32768.0
         waveform = torch.from_numpy(samples)[None].to(self.device)
-        metadata = self._align_metadata
         with torch.inference_mode():
-            if metadata["type"] == "torchaudio":  # type: ignore[index]
-                emissions, _ = self._align_model(waveform)  # type: ignore[misc]
+            if metadata["type"] == "torchaudio":
+                emissions, _ = align_model(waveform)
             else:
-                emissions = self._align_model(waveform).logits  # type: ignore[misc, union-attr]
+                emissions = align_model(waveform).logits
             log_probs = torch.log_softmax(emissions, dim=-1)[0].cpu().numpy()
-        dictionary = metadata["dictionary"]  # type: ignore[index]
+        dictionary = metadata["dictionary"]
         blank_id = next(
             (code for char, code in dictionary.items() if char in ("[pad]", "<pad>")), 0
         )
@@ -410,6 +419,10 @@ class Wav2Vec2PhonemeAligner:
         # are not needed when the tokenizer loads.
         self._processor = AutoProcessor.from_pretrained(self.model_name, do_phonemize=False)
         self._model = AutoModelForCTC.from_pretrained(self.model_name).to(self.device).eval()
+
+    def warm_up(self) -> None:
+        """Load the model and run it once, so the first learner does not wait."""
+        self.align(WARM_UP_PCM, Language.ENGLISH)
 
     def align(self, pcm16k: bytes, language: Language) -> AlignmentResult:
         samples = np.frombuffer(pcm16k, dtype="<i2").astype(np.float32) / 32768.0

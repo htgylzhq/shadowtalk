@@ -207,6 +207,11 @@ Do not expose this port to the internet.
    Energy VAD avoids Silero downloads for the LAN test; it does not
    replace or stub the scoring models.
 
+   With `SHADOWTALK_ALIGNER=whisperx`, startup loads only the English
+   alignment model. Run one Japanese and one Mandarin recording first to
+   download theirs (about 1.3 GB each): a download outlasts the 25 s
+   scoring limit.
+
 4. In Xcode, select your iPhone and signing team. In **Edit Scheme > Run >
    Arguments > Environment Variables**, set:
 
@@ -224,8 +229,8 @@ Do not expose this port to the internet.
    shadow “Where is my brother now?” Tap **Stop** if the app is still recording.
    Expect an unlabeled live **Score**, a mean GOP or unscored units with
    confidence flags, and overlaid learner and reference pitch traces for
-   voiced speech. No particular score is required. The first run loads the
-   models and reference; record again to check the warmed path.
+   voiced speech. No particular score is required. The server loads the models
+   before it accepts connections, so starting it takes several seconds.
 
 6. When you finish, delete `backend/data/tls/` (the certificates and private
    keys) and `backend/data/sessions/` (your recordings) from the Mac. Nothing
