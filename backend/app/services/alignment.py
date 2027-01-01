@@ -394,15 +394,6 @@ class Wav2Vec2PhonemeAligner:
         self._model: object | None = None
         self._processor: object | None = None
 
-    @staticmethod
-    def available() -> bool:
-        try:
-            import torch  # noqa: F401, PLC0415
-            import transformers  # noqa: F401, PLC0415
-        except Exception:
-            return False
-        return True
-
     def _load(self) -> None:
         if self._model is not None:
             return

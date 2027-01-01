@@ -9,6 +9,7 @@ real only on a worker with torch installed (see ROADMAP Day 5).
 import math
 import struct
 import sys
+import types
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -450,8 +451,15 @@ def test_pitch_extractor_follows_environment(monkeypatch):
     monkeypatch.delenv("SHADOWTALK_PITCH", raising=False)
     assert main.default_pitch_extractor() is None
     monkeypatch.setenv("SHADOWTALK_PITCH", "torchcrepe")
-    monkeypatch.setattr(main.CrepePitchExtractor, "available", staticmethod(lambda: True))
+    monkeypatch.setitem(sys.modules, "torchcrepe", types.ModuleType("torchcrepe"))
     assert isinstance(main.default_pitch_extractor(), main.CrepePitchExtractor)
+
+
+def test_requested_pitch_extractor_that_cannot_import_stops_startup(monkeypatch):
+    monkeypatch.setenv("SHADOWTALK_PITCH", "torchcrepe")
+    monkeypatch.setitem(sys.modules, "torchcrepe", None)  # import raises
+    with pytest.raises(RuntimeError, match="torchcrepe failed to import: .*sys.modules"):
+        main.default_pitch_extractor()
 
 
 def test_registering_new_reference_audio_drops_cached_pitch():

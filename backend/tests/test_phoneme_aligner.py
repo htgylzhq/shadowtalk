@@ -1,4 +1,5 @@
 import sys
+import types
 from pathlib import Path
 
 import numpy as np
@@ -44,10 +45,21 @@ def test_silence_decodes_to_no_units():
 
 def test_environment_selects_phoneme_aligner(monkeypatch):
     monkeypatch.setenv("SHADOWTALK_ALIGNER", "phoneme")
-    monkeypatch.setattr(Wav2Vec2PhonemeAligner, "available", staticmethod(lambda: True))
+    for module in ("torch", "transformers"):
+        monkeypatch.setitem(sys.modules, module, types.ModuleType(module))
     aligner = main.default_aligner()
     assert isinstance(aligner, Wav2Vec2PhonemeAligner)
     assert aligner.model_name == "facebook/wav2vec2-xlsr-53-espeak-cv-ft"
+
+
+@pytest.mark.parametrize("kind, module", [("phoneme", "transformers"), ("whisperx", "whisperx")])
+def test_requested_aligner_that_cannot_import_stops_startup(kind, module, monkeypatch):
+    monkeypatch.setenv("SHADOWTALK_ALIGNER", kind)
+    for name in ("torch", "faster_whisper"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    monkeypatch.setitem(sys.modules, module, None)  # import raises
+    with pytest.raises(RuntimeError, match=f"{module} failed to import: .*sys.modules"):
+        main.default_aligner()
 
 
 @pytest.mark.parametrize("pcm", [b"", b"\x00\x00" * 399])
