@@ -26,6 +26,7 @@ decides the endpoint.
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import re
@@ -89,21 +90,34 @@ REFERENCE_STORE = ReferenceStore()
 # or via SHADOWTALK_ALIGNER=whisperx (see default_aligner below).
 
 
+def _require(setting: str, *modules: str) -> None:
+    """Fail startup when a requested scoring backend cannot be imported.
+
+    Returning None instead would turn that part of scoring off without
+    anyone noticing a broken install.
+    """
+    for module in modules:
+        try:
+            importlib.import_module(module)
+        except Exception as exc:
+            raise RuntimeError(f"{setting} is set, but {module} failed to import: {exc}") from exc
+
+
 def default_aligner() -> Aligner | None:
     """Build the aligner from the environment, or None in local dev."""
     import os
 
     kind = os.environ.get("SHADOWTALK_ALIGNER")
     device = os.environ.get("SHADOWTALK_DEVICE", "cpu")
-    if kind == "phoneme" and Wav2Vec2PhonemeAligner.available():
+    if kind == "phoneme":
+        _require("SHADOWTALK_ALIGNER=phoneme", "torch", "transformers")
         return Wav2Vec2PhonemeAligner(
             model_name=os.environ.get("SHADOWTALK_PHONEME_MODEL", PHONEME_MODEL),
             device=device,
         )
     if kind != "whisperx":
         return None
-    if not WhisperXAligner.available():
-        return None
+    _require("SHADOWTALK_ALIGNER=whisperx", "faster_whisper", "whisperx")
     return WhisperXAligner(
         model_size=os.environ.get("SHADOWTALK_WHISPER_MODEL", "tiny"),
         device=os.environ.get("SHADOWTALK_DEVICE", "cpu"),
@@ -123,8 +137,7 @@ def default_pitch_extractor() -> PitchExtractor | None:
 
     if os.environ.get("SHADOWTALK_PITCH") != "torchcrepe":
         return None
-    if not CrepePitchExtractor.available():
-        return None
+    _require("SHADOWTALK_PITCH=torchcrepe", "torchcrepe")
     return CrepePitchExtractor(
         model=os.environ.get("SHADOWTALK_CREPE_MODEL", "tiny"),
         device=os.environ.get("SHADOWTALK_DEVICE", "cpu"),
