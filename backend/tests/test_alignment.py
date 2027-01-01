@@ -58,7 +58,9 @@ def pcm_frame(amplitude: float = 0.3, samples: int = 320) -> bytes:
     return bytes(out)
 
 
-def test_whisperx_aligner_unavailable_without_stack():
+def test_whisperx_aligner_unavailable_without_stack(monkeypatch):
+    for module in ("faster_whisper", "whisperx"):
+        monkeypatch.setitem(sys.modules, module, None)  # import raises
     assert not WhisperXAligner.available()
     with pytest.raises(AlignmentUnavailableError):
         WhisperXAligner().align(pcm_frame(), Language.JAPANESE)
