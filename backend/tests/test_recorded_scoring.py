@@ -1,4 +1,4 @@
-"""Opt-in integration test for the model-backed recording path."""
+"""Opt-in integration tests for the model-backed recording path."""
 
 import math
 import os
@@ -13,19 +13,17 @@ from app.services.alignment import Wav2Vec2PhonemeAligner
 from app.services.pitch import CrepePitchExtractor
 from app.services.reference import ReferenceStore, load_reference_pcm
 
-
-@pytest.mark.skipif(
+pytestmark = pytest.mark.skipif(
     os.getenv("SHADOWTALK_RUN_MODEL_TESTS") != "1",
     reason="requires the wav2vec2 and torchcrepe models; see README",
 )
-def test_recorded_wav_returns_relative_gop_and_pitch(monkeypatch, tmp_path):
-    reference_id = "librispeech"
-    reference = tmp_path / f"{reference_id}.wav"
-    shutil.copyfile(Path(__file__).with_name("librispeech.wav"), reference)
-    # Replay the same speaker as a baseline; a final 5 ms of silence also
-    # exercises the partial-frame path without changing the spoken content.
-    pcm = load_reference_pcm(reference) + bytes(main.PCM_FRAME_BYTES // 4)
 
+
+@pytest.fixture
+def recordings(monkeypatch, tmp_path):
+    """Load the real models and serve the recorded clips as references."""
+    for name in ("librispeech", "librispeech-other"):
+        shutil.copyfile(Path(__file__).with_name(f"{name}.wav"), tmp_path / f"{name}.wav")
     monkeypatch.setenv("SHADOWTALK_ALIGNER", "phoneme")
     monkeypatch.setenv("SHADOWTALK_PITCH", "torchcrepe")
     monkeypatch.setenv("SHADOWTALK_VAD", "energy")
@@ -38,6 +36,10 @@ def test_recorded_wav_returns_relative_gop_and_pitch(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "REFERENCES_DIR", tmp_path)
     monkeypatch.setattr(main, "SESSIONS_DIR", tmp_path)
     monkeypatch.setattr(main, "REFERENCE_STORE", ReferenceStore())
+    return tmp_path
+
+
+def score_recording(pcm: bytes, reference_id: str) -> tuple[dict, dict, dict]:
     with TestClient(main.app) as client, client.websocket_connect("/ws/align") as ws:
         ws.send_json({"type": "start", "language": "en", "reference_id": reference_id})
         ready = ws.receive_json()
@@ -45,13 +47,20 @@ def test_recorded_wav_returns_relative_gop_and_pitch(monkeypatch, tmp_path):
         for offset in range(0, len(pcm), main.PCM_FRAME_BYTES):
             ws.send_bytes(pcm[offset:offset + main.PCM_FRAME_BYTES])
         ws.send_json({"type": "end"})
-        endpoint = ws.receive_json()
-        score = ws.receive_json()
+        return ready, ws.receive_json(), ws.receive_json()
+
+
+def test_recorded_wav_returns_relative_gop_and_pitch(recordings):
+    reference_id = "librispeech"
+    # Replay the same speaker as a baseline; a final 5 ms of silence also
+    # exercises the partial-frame path without changing the spoken content.
+    pcm = load_reference_pcm(recordings / f"{reference_id}.wav") + bytes(main.PCM_FRAME_BYTES // 4)
+    ready, endpoint, score = score_recording(pcm, reference_id)
 
     assert endpoint["type"] == "endpoint"
     assert endpoint["reason"] == "client_end"
     assert endpoint["speech_ms"] > 0
-    assert load_reference_pcm(tmp_path / endpoint["utterance_wav"]) == pcm
+    assert load_reference_pcm(recordings / endpoint["utterance_wav"]) == pcm
     assert score["type"] == "score"
     assert score["session_id"] == ready["session_id"]
     assert score["score_version"] == 1
@@ -75,3 +84,22 @@ def test_recorded_wav_returns_relative_gop_and_pitch(monkeypatch, tmp_path):
     for trace in (contour["learner"], contour["reference"]):
         assert sum(sample is not None and math.isfinite(sample) for sample in trace) >= 10
     assert score["pitch_dtw_distance"] == pytest.approx(0, abs=0.2)
+
+
+def test_different_recording_is_scored_as_the_learner(recordings):
+    """Learner "where is that?" against reference "where is my brother now?".
+
+    The two sides differ, so scoring the reference as the learner, or the
+    other way round, fails here.
+    """
+    pcm = load_reference_pcm(recordings / "librispeech-other.wav")
+    _, _, score = score_recording(pcm, "librispeech")
+
+    assert score["alignment"] == score["reference_alignment"] == score["pitch"] == "ok"
+    heard = score["transcript"].split()
+    assert {"ð", "æ", "t"} <= set(heard)  # "that", which only the learner says
+    assert {"b", "m"} <= set(score["skipped"])  # "my brother", only in the reference
+    assert not {"b", "m"} & {row["phoneme"] for row in score["scores"]}
+    contour = score["pitch_contour"]
+    assert len(contour["learner"]) < len(contour["reference"])  # 1.7 s against 2.0 s
+    assert score["pitch_dtw_distance"] > 1
