@@ -19,6 +19,7 @@ struct ScorePayload: Decodable {
     }
 
     var emptyRecording: Bool { framesReceived == 0 }
+    var noSpeech: Bool { alignment == "no_speech" }
 
     var missingPronunciationMessage: String {
         switch alignment {

@@ -92,6 +92,10 @@ final class RecorderViewModel: ObservableObject {
                     fail("No audio was captured. Tap Record and speak before stopping.")
                     return
                 }
+                if payload.noSpeech {
+                    fail("No speech detected. Try again.")
+                    return
+                }
                 finish()
                 report = ScoreReport(payload: payload, source: .recording)
             } catch {

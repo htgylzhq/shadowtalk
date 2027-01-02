@@ -386,7 +386,41 @@ def test_ws_digital_silence_is_unvoiced_without_scores(monkeypatch, tmp_path):
     assert score["frames_received"] > 0
     assert score["pitch"] == "unvoiced"
     assert score["scores"] == []
+    assert score["alignment"] == "no_speech"
     assert "pitch_contour" not in score
+
+
+@pytest.mark.parametrize(
+    ("loud_frames", "learner_f0", "alignment"),
+    [
+        (0, np.nan, "no_speech"),
+        (0, 120.0, "ok"),
+        (3, np.nan, "no_speech"),
+        (0, None, "no_speech"),
+        (3, None, "ok"),
+    ],
+    ids=["room noise", "quiet speech", "tap on the phone", "no pitch model", "short word, no pitch model"],
+)
+def test_ws_recording_without_speech_is_not_scored(
+    loud_frames, learner_f0, alignment, monkeypatch, tmp_path
+):
+    class Extractor:
+        def extract(self, pcm16k):
+            return contour([learner_f0] * 60)
+
+    monkeypatch.setattr(main, "ALIGNER", PosteriorFakeAligner())
+    monkeypatch.setattr(main, "PITCH_EXTRACTOR", None if learner_f0 is None else Extractor())
+    monkeypatch.setattr(main, "SESSIONS_DIR", tmp_path)
+    with client.websocket_connect("/ws/align") as ws:
+        ws.send_json({"type": "start", "language": "ja"})
+        assert ws.receive_json()["type"] == "ready"
+        for amplitude in [0.3] * loud_frames + [0.005] * 10:
+            ws.send_bytes(pcm_frame(amplitude))
+        ws.send_json({"type": "end"})
+        assert ws.receive_json()["speech_ms"] == loud_frames * 20
+        score = ws.receive_json()
+    assert score["alignment"] == alignment
+    assert len(score["scores"]) == (2 if alignment == "ok" else 0)
 
 
 def test_ws_pitch_contour_preserves_unvoiced_gaps(monkeypatch):

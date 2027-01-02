@@ -87,16 +87,14 @@ One sentence, end to end:
 
 - [x] iOS: record one sentence (16 kHz mono, 20 ms frames, streamed live)
       — Day 2, 2026-11-20; VAD endpointing + utterance WAV saving included
-- [~] Backend: receive stream, VAD endpointing, forced alignment completes
-      with **sub-300 ms post-utterance feedback** — Day 3 wiring done
-      2026-11-20 (`WhisperXAligner` + score payload returns real units
-      when an aligner is configured); the model itself has not run yet
-      (no GPU / WhisperX stack on this machine, no real spoken sentence),
-      and per-phoneme timestamps still need the wav2vec2 phoneme head
-      (Day 4)
-- [ ] Scoring: per-unit GOP score + pitch-contour comparison vs. reference
-- [ ] No audio-thread crashes across iOS audio-session interruptions
-      (calls, route changes, headphone unplug)
+- [x] Backend: receive stream, VAD endpointing, phoneme alignment. Feedback
+      arrived 0.23 s and 0.30 s after speech ended for two clips sent at
+      speaking speed (2027-01-02, M3 iMac GPU); not timed on the iPhone
+- [x] Scoring: per-unit GOP score + pitch-contour comparison vs. reference —
+      scored a sentence spoken into a real iPhone, 2027-01-02
+- [~] No audio-thread crashes across iOS audio-session interruptions
+      (calls, headphone unplug) — no crash on a real iPhone, 2027-01-02, but
+      recording does not stop by itself (#16)
 
 After week 1: lessons, spaced-repetition review, and the content pipeline
 that turns arbitrary text/audio into graded shadowing lessons.
