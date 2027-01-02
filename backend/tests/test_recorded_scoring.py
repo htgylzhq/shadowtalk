@@ -52,6 +52,7 @@ def score_recording(pcm: bytes, reference_id: str) -> tuple[dict, dict, dict]:
 
 
 def test_recorded_wav_returns_relative_gop_and_pitch(recordings):
+    np.random.seed(0)  # CREPE dithers its pitch at random, which can push one delta past 0.2.
     reference_id = "librispeech"
     # Replay the same speaker as a baseline; a final 5 ms of silence also
     # exercises the partial-frame path without changing the spoken content.
