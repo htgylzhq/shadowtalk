@@ -1,4 +1,5 @@
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -232,3 +233,25 @@ def test_espeak_cmn_gives_toned_syllables():
     ipa, mnemonics = mandarin.espeak_cmn("妈马")
     assert len(ipa.split()) == 2
     assert [mandarin.tone_from_mnemonic(s) for s in mnemonics.replace("_|", " ").split()] == [1, 3]
+
+
+@pytest.mark.parametrize("version, ok", [("1.51", False), ("1.52.0", True)])
+def test_old_espeak_is_not_used_for_chinese(version, ok, monkeypatch, caplog):
+    output = {"--version": f"eSpeak NG text-to-speech: {version}  Data at: /x", "--ipa": "mˈɑ5", "-x": "m'A55"}
+
+    def run(args, **_):
+        flag = next(a for a in args if a in output)
+        return subprocess.CompletedProcess(args, 0, stdout=output[flag])
+
+    monkeypatch.setattr(mandarin.subprocess, "run", run)
+    mandarin.espeak_reads_chinese.cache_clear()
+    try:
+        if ok:
+            assert mandarin.espeak_cmn("妈") == ("mˈɑ5", "m'A55")
+        else:
+            for _ in range(2):
+                with pytest.raises(FileNotFoundError):  # handled as not installed
+                    mandarin.espeak_cmn("妈")
+    finally:
+        mandarin.espeak_reads_chinese.cache_clear()
+    assert caplog.text.count("misreads Chinese") == (0 if ok else 1)
