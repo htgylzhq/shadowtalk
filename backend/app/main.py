@@ -71,6 +71,7 @@ from app.services.pitch import (
 from app.services.reference import ReferenceStore
 from app.services.vad import (
     FRAME_MS,
+    MIN_SPEECH_MS,
     VoiceActivityDetector,
     save_utterance_wav,
 )
@@ -405,22 +406,32 @@ def _score_session(
     back to the learner units alone, as in Day 3.
     """
     pcm = session.pcm
-    has_signal = any(pcm)
+    # The aligner finds phonemes even in room noise, so a clip without speech
+    # must not reach it. The VAD misses quiet speech and counts a tap on the
+    # phone, so the pitch model decides unless the VAD heard enough speech.
+    has_speech = session.vad.speech_ms > 0
+    pitch: tuple[str, PitchContour | None, PitchContour | None] | None = None
+    if session.vad.speech_ms < MIN_SPEECH_MS and any(pcm):
+        pitch = _pitch_contours(session, pcm)
+        if pitch[1] is not None:
+            has_speech = bool(pitch[1].voiced.any())
     language = detect_language(pcm, hint=session.language_hint)
     profile = profile_for(language)
 
     # On a CPU the two models use different cores well, so run them together.
     # On a GPU they share one queue, and it gains nothing.
     pitch_job: Future | None = None
-    if has_signal and getattr(PITCH_EXTRACTOR, "device", None) == "cpu":
+    if has_speech and pitch is None and getattr(PITCH_EXTRACTOR, "device", None) == "cpu":
         pool = ThreadPoolExecutor(max_workers=1)
         pitch_job = pool.submit(_pitch_contours, session, pcm)
         pool.shutdown(wait=False)
 
     aligner = ALIGNER
     alignment_status = "ok" if aligner is not None else "unavailable"
+    if not has_speech:
+        alignment_status = "no_speech"
     learner = AlignmentResult(language=language, transcript="", units=[])
-    if aligner is not None and has_signal:
+    if aligner is not None and has_speech:
         try:
             learner = aligner.align(pcm, language)
         except AlignmentUnavailableError:
@@ -439,7 +450,7 @@ def _score_session(
         else:
             wav_path = REFERENCES_DIR / f"{session.reference_id}.wav"
             if wav_path.exists():
-                if aligner is None or not has_signal:
+                if aligner is None or not has_speech:
                     reference_status = "unavailable"
                 else:
                     try:
@@ -452,8 +463,8 @@ def _score_session(
                     except Exception:
                         logger.exception("Reference alignment failed for %s", session.session_id)
                         reference_status = "error"
-    if has_signal:
-        pitch_status, learner_pitch, reference_pitch = (
+    if has_speech:
+        pitch_status, learner_pitch, reference_pitch = pitch or (
             pitch_job.result() if pitch_job is not None else _pitch_contours(session, pcm)
         )
     else:

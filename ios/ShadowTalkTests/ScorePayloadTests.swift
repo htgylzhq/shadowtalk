@@ -52,6 +52,13 @@ final class ScorePayloadTests: XCTestCase {
         XCTAssertFalse(quiet.emptyRecording)
         XCTAssertEqual(quiet.missingPronunciationMessage, "No voiced speech was detected. Try speaking closer to the microphone.")
         XCTAssertEqual(quiet.missingPitchMessage, "No voiced pitch was found in one or both recordings.")
+        XCTAssertFalse(quiet.noSpeech)
+
+        let silent = try decoder.decode(ScorePayload.self, from: Data(
+            #"{"scores":[],"frames_received":20,"pitch":"unvoiced","alignment":"no_speech","speech_ms":0}"#.utf8
+        ))
+        XCTAssertTrue(silent.noSpeech)
+        XCTAssertFalse(silent.emptyRecording)
     }
 
     func testBundledSampleHasComparableContoursWithUnvoicedGaps() throws {
