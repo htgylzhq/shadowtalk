@@ -31,6 +31,7 @@ from __future__ import annotations
 import importlib
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -132,11 +133,19 @@ def _require(setting: str, *modules: str) -> None:
             raise RuntimeError(f"{setting} is set, but {module} failed to import: {exc}") from exc
 
 
+def _choice(setting: str, *known: str) -> str | None:
+    """The setting's value, or None when unset; a misspelled one stops startup."""
+    value = os.environ.get(setting)
+    if not value:
+        return None
+    if value not in known:
+        raise RuntimeError(f"{setting}={value!r} is not supported; use {' or '.join(known)}")
+    return value
+
+
 def default_aligner() -> Aligner | None:
     """Build the aligner from the environment, or None in local dev."""
-    import os
-
-    kind = os.environ.get("SHADOWTALK_ALIGNER")
+    kind = _choice("SHADOWTALK_ALIGNER", "phoneme", "whisperx")
     device = os.environ.get("SHADOWTALK_DEVICE", "cpu")
     if kind == "phoneme":
         _require("SHADOWTALK_ALIGNER=phoneme", "torch", "transformers")
@@ -144,7 +153,7 @@ def default_aligner() -> Aligner | None:
             model_name=os.environ.get("SHADOWTALK_PHONEME_MODEL", PHONEME_MODEL),
             device=device,
         )
-    if kind != "whisperx":
+    if kind is None:
         return None
     _require("SHADOWTALK_ALIGNER=whisperx", "faster_whisper", "whisperx")
     return WhisperXAligner(
@@ -162,9 +171,7 @@ SCORE_PAYLOAD_VERSION = 1
 
 def default_pitch_extractor() -> PitchExtractor | None:
     """Build the pitch extractor from the environment, or None in local dev."""
-    import os
-
-    if os.environ.get("SHADOWTALK_PITCH") != "torchcrepe":
+    if _choice("SHADOWTALK_PITCH", "torchcrepe") is None:
         return None
     _require("SHADOWTALK_PITCH=torchcrepe", "torchcrepe")
     return CrepePitchExtractor(

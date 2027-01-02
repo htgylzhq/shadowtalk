@@ -62,6 +62,19 @@ def test_requested_aligner_that_cannot_import_stops_startup(kind, module, monkey
         main.default_aligner()
 
 
+@pytest.mark.parametrize(
+    "setting, build",
+    [
+        ("SHADOWTALK_ALIGNER", main.default_aligner),
+        ("SHADOWTALK_PITCH", main.default_pitch_extractor),
+    ],
+)
+def test_misspelled_model_setting_stops_startup(setting, build, monkeypatch):
+    monkeypatch.setenv(setting, "phonem")
+    with pytest.raises(RuntimeError, match=f"{setting}='phonem' is not supported"):
+        build()
+
+
 @pytest.mark.parametrize("pcm", [b"", b"\x00\x00" * 399])
 def test_too_short_audio_aligns_to_nothing_without_loading_the_model(pcm, monkeypatch):
     aligner = Wav2Vec2PhonemeAligner()
