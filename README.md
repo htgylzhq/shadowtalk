@@ -93,8 +93,8 @@ One sentence, end to end:
 - [x] Scoring: per-unit GOP score + pitch-contour comparison vs. reference —
       scored a sentence spoken into a real iPhone, 2027-01-02
 - [~] No audio-thread crashes across iOS audio-session interruptions
-      (calls, headphone unplug) — no crash on a real iPhone, 2027-01-02, but
-      recording does not stop by itself (#16)
+      (calls, headphone unplug) — no crash on a real iPhone, 2027-01-02;
+      stopping the recording by itself (#16) is only tested in the simulator
 
 After week 1: lessons, spaced-repetition review, and the content pipeline
 that turns arbitrary text/audio into graded shadowing lessons.
