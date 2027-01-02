@@ -73,6 +73,25 @@ def _conv2d_width_one(conv, x):
     ).unsqueeze(3)
 
 
+# The steadiest 100 ms of a clip, as mean periodicity: background noise
+# stays below 0.4, and even a word as short as すし reaches 0.59.
+VOICE_MIN_PERIODICITY = 0.45
+VOICE_WINDOW_FRAMES = 10
+
+
+def has_voice(periodicity: np.ndarray) -> bool:
+    """False when no stretch of the clip is periodic enough to be a voice.
+
+    The per-frame threshold alone lets a few frames of plain background
+    noise through, which would be drawn as pitch when nobody spoke.
+    """
+    if periodicity.size == 0:
+        return False
+    window = min(VOICE_WINDOW_FRAMES, periodicity.size)
+    means = np.convolve(periodicity, np.full(window, 1.0 / window), mode="valid")
+    return bool(means.max() >= VOICE_MIN_PERIODICITY)
+
+
 class CrepePitchExtractor:
     """F0 extraction with torchcrepe (Viterbi decoding, periodicity gate)."""
 
@@ -156,6 +175,8 @@ class CrepePitchExtractor:
             periodicity = periodicity.masked_fill(silent, 0.0)
             pitch = torchcrepe.threshold.At(self.periodicity_threshold)(pitch, periodicity)
         f0 = pitch[0].detach().cpu().numpy().astype(np.float64)
+        if not has_voice(periodicity[0].detach().cpu().numpy()):
+            f0[:] = np.nan
         return PitchContour(f0, CREPE_HOP_S)
 
 

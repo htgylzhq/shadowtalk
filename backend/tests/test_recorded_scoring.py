@@ -5,6 +5,7 @@ import os
 import shutil
 from pathlib import Path
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -103,3 +104,11 @@ def test_different_recording_is_scored_as_the_learner(recordings):
     contour = score["pitch_contour"]
     assert len(contour["learner"]) < len(contour["reference"])  # 1.7 s against 2.0 s
     assert score["pitch_dtw_distance"] > 1
+
+
+@pytest.mark.parametrize("colour", [0, 1])  # white and pink
+def test_background_noise_has_no_pitch(recordings, colour):
+    spectrum = np.fft.rfft(np.random.default_rng(0).standard_normal(32_000))
+    noise = np.fft.irfft(spectrum / np.maximum(np.arange(spectrum.size), 1) ** (colour / 2))
+    pcm = (noise / np.abs(noise).max() * 300).astype("<i2").tobytes()
+    assert not main.PITCH_EXTRACTOR.extract(pcm).voiced.any()

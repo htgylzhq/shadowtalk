@@ -35,6 +35,7 @@ from app.services.pitch import (
     PitchUnavailableError,
     compare_contours,
     dtw_distance,
+    has_voice,
     normalise_per_speaker,
 )
 from app.services.reference import ReferenceStore
@@ -313,9 +314,11 @@ def _run_ws(reference_id="s1"):
         return ws.receive_json()
 
 
-def test_ws_score_payload_v1_with_gop_and_pitch(monkeypatch):
+@pytest.mark.parametrize("device", ["cuda", "cpu"])  # on a CPU, pitch runs beside alignment
+def test_ws_score_payload_v1_with_gop_and_pitch(device, monkeypatch):
     monkeypatch.setattr(main, "ALIGNER", PosteriorFakeAligner())
     monkeypatch.setattr(main, "PITCH_EXTRACTOR", CountingPitchExtractor())
+    monkeypatch.setattr(CountingPitchExtractor, "device", device, raising=False)
     main.REFERENCE_STORE.register(
         "s1",
         AlignmentResult(
@@ -419,6 +422,16 @@ def test_silence_around_speech_does_not_count_as_pitch():
     padded = [np.nan] * 30 + speech + [np.nan] * 50
     cmp = compare_contours(contour(padded), contour(rising(120.0)))
     assert cmp.distance == pytest.approx(0.0, abs=1e-9)
+
+
+def test_only_a_steady_periodic_stretch_counts_as_a_voice():
+    noise = np.full(200, 0.15)
+    noise[50:55] = 0.5  # a few frames over the per-frame threshold
+    word = noise.copy()
+    word[100:110] = 0.6  # 100 ms, as in すし
+    assert not has_voice(noise)
+    assert has_voice(word)
+    assert has_voice(np.full(4, 0.8)) and not has_voice(np.array([]))
 
 
 def test_long_recordings_are_bounded_and_still_compared(monkeypatch):
