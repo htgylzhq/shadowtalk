@@ -162,6 +162,7 @@ def test_ws_ignores_stop_after_vad_until_the_next_start(monkeypatch, tmp_path):
             ws.send_bytes(pcm_frame(0.0))
         assert ws.receive_json()["reason"] == "vad"
         assert ws.receive_json()["type"] == "score"
+        ws.send_bytes(pcm_frame(0.3))  # the app is still streaming
         ws.send_json({"type": "end"})
         ws.send_json({"type": "start"})
         assert ws.receive_json()["type"] == "ready"
