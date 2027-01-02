@@ -28,6 +28,39 @@ final class RecorderViewModel: ObservableObject {
     private var scoringTask: Task<Void, Never>?
     private var timeoutTask: Task<Void, Never>?
     private var isReady = false
+    private var audioEvents: Set<AnyCancellable> = []
+
+    init() {
+        observe(AVAudioSession.interruptionNotification) { recorder, notification in
+            if notification.startsAudioInterruption { recorder.interrupt() }
+        }
+        observe(AVAudioSession.routeChangeNotification) { recorder, notification in
+            if notification.removesAudioInput(stillConnected: AVAudioSession.sharedInstance().currentRoute.inputs.map(\.uid)) {
+                recorder.interrupt()
+            }
+        }
+        // The engine stops itself when the audio hardware changes, for example
+        // when headphones are plugged in. Carry on with the new hardware.
+        observe(.AVAudioEngineConfigurationChange) { recorder, _ in recorder.resumeCapture() }
+    }
+
+    private func observe(
+        _ name: Notification.Name, perform action: @escaping @MainActor (RecorderViewModel, Notification) -> Void
+    ) {
+        NotificationCenter.default.publisher(for: name)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] notification in
+                MainActor.assumeIsolated {
+                    guard let self, self.phase.isRecording else { return }
+                    action(self, notification)
+                }
+            }
+            .store(in: &audioEvents)
+    }
+
+    private func interrupt() {
+        fail("Recording was interrupted. Try again.")
+    }
 
     func start() async {
         guard phase == .idle else { return }
@@ -171,11 +204,23 @@ final class RecorderViewModel: ObservableObject {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
         try session.setActive(true)
+        do {
+            try startEngine(continuation)
+        } catch {
+            try? session.setActive(false)
+            throw error
+        }
+    }
+
+    private func startEngine(_ continuation: AsyncStream<AlignSocket.Frame>.Continuation) throws {
+        // The old engine may still report the previous microphone's format.
+        engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
+        // installTap crashes, without an error to catch, if the rates differ.
         guard format.sampleRate > 0, format.channelCount > 0,
+              input.inputFormat(forBus: 0).sampleRate == format.sampleRate,
               let encoder = PCMFrameEncoder(inputFormat: format, continuation: continuation) else {
-            try? session.setActive(false)
             throw RecorderError.invalidInputFormat
         }
         encoder.installTap(on: input, format: format)
@@ -183,8 +228,18 @@ final class RecorderViewModel: ObservableObject {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
-            try? session.setActive(false)
             throw error
+        }
+    }
+
+    private func resumeCapture() {
+        guard let frames, !engine.isRunning else { return }
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+        do {
+            try startEngine(frames)
+        } catch {
+            interrupt()
         }
     }
 
@@ -213,6 +268,22 @@ final class RecorderViewModel: ObservableObject {
 
     private enum RecorderError: Error {
         case invalidInputFormat
+    }
+}
+
+extension Notification {
+    var startsAudioInterruption: Bool {
+        userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue
+    }
+
+    /// True when the microphone in use was disconnected. Plugging something in,
+    /// or losing a device that only played sound, does not end a recording.
+    func removesAudioInput(stillConnected: [String]) -> Bool {
+        guard userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+                == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
+              let previous = userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+        else { return false }
+        return !previous.inputs.map(\.uid).allSatisfy(stillConnected.contains)
     }
 }
 

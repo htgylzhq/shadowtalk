@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		28B534EC9CB7BC74DC614F9E /* ScorePayloadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9838C9555120A82C6CFA8766 /* ScorePayloadTests.swift */; };
+		3C16A1D27E9045B8AF61D016 /* RecordingInterruptionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D42E8B05C1F49A6B3900E16 /* RecordingInterruptionTests.swift */; };
 		4052399EB6D3C6D7E276F0B4 /* ScoreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 863DD6660A40EF29F05B3568 /* ScoreView.swift */; };
 		46E370FE9D8D11D45D9ABF56 /* ShadowTalkApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5A70127BB7FC44480CF0B7D /* ShadowTalkApp.swift */; };
 		4826CD18CD8D3D08A369CBF3 /* RecorderViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F167668857371B034D83E /* RecorderViewModel.swift */; };
@@ -46,6 +47,7 @@
 		863DD6660A40EF29F05B3568 /* ScoreView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreView.swift; sourceTree = "<group>"; };
 		89F7066D08CA1DEF2E61C3A9 /* AlignSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlignSocket.swift; sourceTree = "<group>"; };
 		9838C9555120A82C6CFA8766 /* ScorePayloadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScorePayloadTests.swift; sourceTree = "<group>"; };
+		7D42E8B05C1F49A6B3900E16 /* RecordingInterruptionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingInterruptionTests.swift; sourceTree = "<group>"; };
 		9BE59E7145EC4AD5F2F9F6F6 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		A5A70127BB7FC44480CF0B7D /* ShadowTalkApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShadowTalkApp.swift; sourceTree = "<group>"; };
 		C45606EF6DAEE09BBCA73A83 /* ScoreFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreFlowTests.swift; sourceTree = "<group>"; };
@@ -78,6 +80,7 @@
 			isa = PBXGroup;
 			children = (
 				9838C9555120A82C6CFA8766 /* ScorePayloadTests.swift */,
+				7D42E8B05C1F49A6B3900E16 /* RecordingInterruptionTests.swift */,
 			);
 			path = ShadowTalkTests;
 			sourceTree = "<group>";
@@ -223,6 +226,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				28B534EC9CB7BC74DC614F9E /* ScorePayloadTests.swift in Sources */,
+				3C16A1D27E9045B8AF61D016 /* RecordingInterruptionTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
