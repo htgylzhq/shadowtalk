@@ -24,7 +24,7 @@ that proves it.
   Xcode before running on device. Scoring itself is still the Day 1
   stub (empty alignments); real WhisperX scoring is Day 3–5.
 
-## Day 3 — Alignment for one sentence (wiring done, 2026-11-20)
+## Day 3 — Alignment for one sentence (done, 2027-01-01)
 - `WhisperXAligner` implemented with lazy imports: faster-whisper ASR
   (word timestamps) + `whisperx.load_align_model` / `whisperx.align`
   using the language-specific XLS-R head; raises
@@ -42,16 +42,11 @@ that proves it.
 - Verified: 14 tests pass (8 Day 2 + 6 new in `tests/test_alignment.py`),
   including a fake-aligner WS end-to-end test (Japanese mora units,
   low-confidence unit gated, never scored as an error).
-- **Not yet done — do not call Day 3 finished:** WhisperX itself has
-  NOT been run here (no torch / faster-whisper / whisperx installed,
-  no GPU, no real spoken sentence to transcribe). WhisperX returns
-  word-level timestamps; per-phoneme / per-mora timestamps need the
-  wav2vec2 phoneme CTC head, which moves to Day 4. The remaining Day 3
-  step is: run `WhisperXAligner` on a GPU worker (or `SHADOWTALK_ALIGNER`
-  =whisperx) against one real recorded sentence and confirm the word
-  timestamps land in the score payload.
+- Finished later: per-phoneme units come from a wav2vec2 phoneme CTC head
+  (#4) instead of WhisperX, whose units are words. Real WhisperX has scored
+  English, Japanese and Mandarin clips on an M3's CPU (#13).
 
-## Day 4 — Relative scoring vs reference (done, 2026-11-20)
+## Day 4 — Relative scoring vs reference (done, 2027-01-01)
 - `ReferenceStore` (`backend/app/services/reference.py`): a reference
   recording is aligned once through the same aligner as the learner
   and cached by `reference_id`; later attempts reuse it (proven by a
@@ -79,33 +74,35 @@ that proves it.
   `tests/test_relative_scoring.py`), including a WS end-to-end test
   with a cached reference (DTW 0.0, duration ratios 1.0) and one with
   a missing reference.
-- **Not yet done — do not call Day 4 finished:** no real reference
-  recording has been aligned here (no WhisperX stack / GPU, no real
-  spoken sentence), and units are still word-level from WhisperX —
-  per-phoneme / per-mora splitting needs the wav2vec2 phoneme CTC
-  head. GOP is still the CTC confidence placeholder, and pitch DTW
-  is Day 5.
+- Finished later: units are paired by label instead of by position (#2), a
+  lesson's text sets which phonemes are expected (#5, #6), and real recordings
+  have been scored against a real reference (#10).
 
-## Day 5 — GOP + pitch
-- Goodness-of-pronunciation score per phoneme from CTC posteriors
+## Day 5 — GOP + pitch (done, 2026-11-21)
+- Goodness-of-pronunciation score per phoneme from CTC posteriors (#1, #4)
 - torchcrepe F0 extraction; DTW pitch contour vs reference,
-  normalised per speaker
+  normalised per speaker (#1)
 - Score payload v1: `{phoneme, gop, pitch_delta, flagged}`
-- Commit: `feat(score): GOP and pitch contour scoring`
 
-## Day 6 — Score screen on iOS
-- Waveform + per-phoneme pass/fail rendering from the score payload
-- Pitch contour overlay against the reference
-- One-tap retry loop back into the recorder
-- Commit: `feat(ios): score screen with phoneme and pitch rendering`
+## Day 6 — Score screen on iOS (done, 2026-11-21)
+- Per-phoneme scores, with uncertain units shown as unscored, and the pitch
+  contour over the reference (#9)
+- Not done: the waveform, and a one-tap retry from the score screen
 
-## Day 7 — Hardening + demo
-- Post-utterance latency measured and logged (target: < 300 ms)
-- Audio-session interruption / route-change crash tests
-- Recorded end-to-end demo; TestFlight build
-- Commit: `chore(release): week-1 demo, latency report, testflight`
+## Day 7 — Hardening + demo (partly done)
+- Done: feedback 0.23 s and 0.30 s after speech ended for two clips sent at
+  speaking speed (2027-01-02, M3 iMac GPU). Not timed on an iPhone, and on a
+  CPU some scores take longer than 300 ms (#13)
+- Done: a real iPhone scored a spoken sentence, and calls and unplugged
+  headphones did not crash it (2027-01-02)
+- Done: silence is not scored (#17), and recording stops by itself when it is
+  interrupted (#18). Both still need a retest on a real iPhone
+- Not done: recorded end-to-end demo, TestFlight build
 
-## Language handling (from day 3 onward)
+## Language handling (Mandarin #7 and Japanese #8 done, 2026-11-21)
+Not done: detecting the language from the audio. The app sends the lesson's
+language instead.
+
 Language ID routes first, then a language-specific XLS-R alignment
 head: English in IPA, Japanese aligned by mora (mora-timed language —
 phoneme boundaries are the wrong unit), Mandarin by initial/final
