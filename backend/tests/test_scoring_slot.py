@@ -123,6 +123,40 @@ def test_reference_is_aligned_while_the_learner_speaks(aligner, tmp_path):
     assert len(aligner.calls) == 2
 
 
+def test_failed_reference_preparation_keeps_the_connection(aligner, monkeypatch, tmp_path):
+    save_utterance_wav(SPEECH * 4, tmp_path / "lesson.wav")
+    failed = Event()
+
+    def fail(pcm, language):
+        failed.set()
+        raise RuntimeError("model crashed")
+
+    monkeypatch.setattr(aligner, "align", fail)
+    with TestClient(main.app) as client, client.websocket_connect("/ws/align") as ws:
+        ws.send_json({"type": "start", "language": "en", "reference_id": "lesson"})
+        assert ws.receive_json()["type"] == "ready"
+        assert failed.wait(2)
+        ws.send_bytes(SPEECH)
+        ws.send_json({"type": "end"})
+        assert ws.receive_json()["type"] == "endpoint"
+        assert ws.receive_json()["type"] == "score"
+
+
+def test_rejected_language_and_failed_save_are_reported(aligner, monkeypatch):
+    def disk_full(session):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(main.UtteranceSession, "save_utterance", disk_full)
+    with TestClient(main.app) as client, client.websocket_connect("/ws/align") as ws:
+        ws.send_json({"type": "start", "language": "klingon"})
+        assert ws.receive_json() == {"type": "error", "error": "invalid_language"}
+        ws.send_json({"type": "start", "language": "en"})
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_bytes(SPEECH)
+        ws.send_json({"type": "end"})
+        assert ws.receive_json() == {"type": "error", "error": "recording_storage_failed"}
+
+
 def test_models_warm_up_before_the_server_accepts_requests(monkeypatch):
     warmed = []
 
