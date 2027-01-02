@@ -16,10 +16,12 @@ scored on the final from the pitch contour.
 
 from __future__ import annotations
 
+import logging
 import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import replace
+from functools import lru_cache
 
 from app.services.alignment import AlignedUnit, Language
 from app.services.g2p import ESPEAK_VOICES, LessonUnit, lesson_words, tokenize_ipa
@@ -31,11 +33,39 @@ CODAS = frozenset({"n", "ŋ", "ɻ"})
 ONSET_CODAS = frozenset({"n"})
 _CHAO_TONES = {"55": 1, "35": 2, "21": 3, "214": 3, "51": 4}
 
+# Older releases read Chinese text with English sounds and report no error.
+MIN_ESPEAK_VERSION = (1, 52)
+
+logger = logging.getLogger(__name__)
+
 PhonemeFn = Callable[[str], tuple[str, str]]
 
 
+@lru_cache(maxsize=1)
+def espeak_reads_chinese() -> bool:
+    """Whether the installed espeak-ng is new enough; warns once when not."""
+    out = subprocess.run(
+        ["espeak-ng", "--version"], capture_output=True, text=True, check=True, timeout=10
+    ).stdout
+    found = re.search(r"(\d+)\.(\d+)", out)
+    if found and (int(found[1]), int(found[2])) >= MIN_ESPEAK_VERSION:
+        return True
+    logger.warning(
+        "espeak-ng %s misreads Chinese; 1.52 or newer is needed. "
+        "Mandarin lessons use the reference recording instead of the lesson text.",
+        found[0] if found else "(unknown version)",
+    )
+    return False
+
+
 def espeak_cmn(text: str) -> tuple[str, str]:
-    """``(ipa, mnemonics)`` for a chunk of Chinese text, from the espeak-ng CLI."""
+    """``(ipa, mnemonics)`` for a chunk of Chinese text, from the espeak-ng CLI.
+
+    Raises FileNotFoundError for a version that misreads Chinese, so it is
+    handled as if espeak-ng were not installed.
+    """
+    if not espeak_reads_chinese():
+        raise FileNotFoundError("espeak-ng 1.52 or newer")
     voice = ESPEAK_VOICES[Language.MANDARIN]
 
     def run(flag: str) -> str:

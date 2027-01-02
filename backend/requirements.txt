@@ -16,7 +16,8 @@ transformers>=4.40  # wav2vec2 phoneme CTC aligner (SHADOWTALK_ALIGNER=phoneme)
 # Lesson-text G2P runs the espeak-ng CLI (GPL-3) as a subprocess, never linked:
 # install it on workers with `apt-get install espeak-ng`; without it the
 # reference recording is decoded instead. Mandarin needs espeak-ng 1.52+:
-# 1.51 (Ubuntu 24.04) reads Chinese text with English sounds.
+# 1.51 (Ubuntu 24.04) reads Chinese text with English sounds, so for Mandarin
+# an older version counts as missing and a warning is logged.
 # Japanese lesson readings (MeCab + UniDic, MIT/BSD): kana readings for mora units.
 fugashi>=1.3
 unidic-lite>=1.0.8
