@@ -23,14 +23,19 @@ final class RecorderViewModel: ObservableObject {
     @Published private(set) var error: String?
     @Published var report: ScoreReport?
 
+    private let connectTimeout: Duration
+    private let scoreTimeout: Duration
     private lazy var engine = AVAudioEngine()
+    private var encoder: PCMFrameEncoder?
     private var frames: AsyncStream<AlignSocket.Frame>.Continuation?
     private var scoringTask: Task<Void, Never>?
     private var timeoutTask: Task<Void, Never>?
     private var isReady = false
     private var audioEvents: Set<AnyCancellable> = []
 
-    init() {
+    init(connectTimeout: Duration = .seconds(8), scoreTimeout: Duration = .seconds(30)) {
+        self.connectTimeout = connectTimeout
+        self.scoreTimeout = scoreTimeout
         observe(AVAudioSession.interruptionNotification) { recorder, notification in
             if notification.startsAudioInterruption { recorder.interrupt() }
         }
@@ -92,7 +97,7 @@ final class RecorderViewModel: ObservableObject {
         frames = stream.continuation
         phase = .recording
         isReady = false
-        setTimeout(.seconds(8)) { [weak self] in
+        setTimeout(connectTimeout) { [weak self] in
             guard let self, !isReady else { return }
             if phase == .recording {
                 recordOffline()
@@ -168,7 +173,7 @@ final class RecorderViewModel: ObservableObject {
     }
 
     private func startScoreTimeout() {
-        setTimeout(.seconds(30)) { [weak self] in
+        setTimeout(scoreTimeout) { [weak self] in
             self?.fail("The scoring server took too long to respond. Try again.")
         }
     }
@@ -230,6 +235,7 @@ final class RecorderViewModel: ObservableObject {
             input.removeTap(onBus: 0)
             throw error
         }
+        self.encoder = encoder
     }
 
     private func resumeCapture() {
@@ -247,7 +253,11 @@ final class RecorderViewModel: ObservableObject {
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
         try? AVAudioSession.sharedInstance().setActive(false)
-        if sendEnd { frames?.yield(.end) }
+        if sendEnd {
+            encoder?.flush()
+            frames?.yield(.end)
+        }
+        encoder = nil
         frames?.finish()
         frames = nil
     }
@@ -287,7 +297,7 @@ extension Notification {
     }
 }
 
-private final class PCMFrameEncoder {
+final class PCMFrameEncoder {
     private static let targetFormat = AVAudioFormat(
         commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true
     )!
@@ -295,6 +305,9 @@ private final class PCMFrameEncoder {
 
     private let converter: AVAudioConverter
     private let continuation: AsyncStream<AlignSocket.Frame>.Continuation
+    /// The tap runs on an audio thread and can still be finishing a buffer
+    /// when the recorder flushes.
+    private let lock = NSLock()
     private var pending = Data()
 
     init?(inputFormat: AVAudioFormat, continuation: AsyncStream<AlignSocket.Frame>.Continuation) {
@@ -309,7 +322,16 @@ private final class PCMFrameEncoder {
         }
     }
 
-    private func encode(_ buffer: AVAudioPCMBuffer) {
+    /// Sends the last, partly filled frame.
+    func flush() {
+        lock.withLock {
+            guard !pending.isEmpty else { return }
+            continuation.yield(.audio(pending))
+            pending.removeAll()
+        }
+    }
+
+    func encode(_ buffer: AVAudioPCMBuffer) {
         let ratio = Self.targetFormat.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * ratio))
         guard capacity > 0, let converted = AVAudioPCMBuffer(
@@ -328,10 +350,12 @@ private final class PCMFrameEncoder {
         }
         guard status != .error, let channel = converted.int16ChannelData?[0] else { return }
 
-        pending.append(Data(bytes: channel, count: Int(converted.frameLength) * MemoryLayout<Int16>.size))
-        while pending.count >= Self.frameBytes {
-            continuation.yield(.audio(Data(pending.prefix(Self.frameBytes))))
-            pending.removeFirst(Self.frameBytes)
+        lock.withLock {
+            pending.append(Data(bytes: channel, count: Int(converted.frameLength) * MemoryLayout<Int16>.size))
+            while pending.count >= Self.frameBytes {
+                continuation.yield(.audio(Data(pending.prefix(Self.frameBytes))))
+                pending.removeFirst(Self.frameBytes)
+            }
         }
     }
 }
